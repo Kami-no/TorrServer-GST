@@ -74,21 +74,23 @@ Inside the running container:
 docker exec torrserver vainfo --display drm
 ```
 
-You should see the Intel driver listed with profiles such as
-`VAProfileH264High`, `VAProfileHEVCMain`, `VAProfileHEVCMain10`,
-`VAProfileVP9Profile0` — each with `VAEntrypointEncSlice` (encode) or
-`VAEntrypointVLD` (decode).
+You should see `va_openDriver() returns 0`, the iHD driver version, and
+profiles such as `VAProfileH264High`, `VAProfileHEVCMain`,
+`VAProfileHEVCMain10`, `VAProfileVP9Profile0` — each with
+`VAEntrypointVLD` (decode) and `VAEntrypointEncSliceLP` (encode; the N-series
+iGPU only offers the low-power encode entrypoint).
 
-Typical iGPU capabilities on Alder Lake-N (N100/N150) with the iHD driver:
+Verified iGPU capabilities on Alder Lake-N (N150) with iHD 25.2.3:
 
 | Codec | Decode | Encode |
 |-------|--------|--------|
-| H.264 / AVC | 8-bit | 8-bit |
-| HEVC / H.265 | 8/10-bit | 8-bit |
-| VP9 | 8/10-bit | — |
-| VC-1 | 8-bit | — |
+| H.264 / AVC | 8-bit (Main/High/CBP) | 8-bit |
+| HEVC / H.265 | 8/10/12-bit, 422/444 | 8/10-bit |
+| VP9 | 8/10-bit (profiles 0–3) | 8/10-bit |
+| VP8 | 8-bit | — |
 | MPEG-2 | 8-bit | — |
-| AV1 | 8/10-bit decode | — |
+| JPEG | baseline | baseline |
+| AV1 | — (Gen12 has no AV1 decoder) | — |
 
 ### Verifying it is actually used during a transcode
 
