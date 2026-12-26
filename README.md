@@ -142,9 +142,20 @@ Rule of thumb: hardware acceleration = GPU video engine busy + CPU near idle
 
 ## Transcoding in TorrServer
 
-Transcoding is configured in the TorrServer web UI (Settings → Transcoding).
-The gst build uses GStreamer pipelines under the hood, so set the encoder to
-the VA-API H.264 encoder (`vah264enc`) for hardware transcoding.
+Transcoding is configured in the TorrServer web UI (Settings → Transcoding);
+the gst build probes hardware backends automatically (QSV → NVENC → VAAPI)
+and falls back to software `x264enc` when none initializes.
+
+> **LP-only Intel GPUs (N100/N150) — fixed in this image:**
+> Alder Lake-N iGPUs only expose the low-power encode entrypoint
+> (`VAEntrypointEncSliceLP`), so GStreamer 1.26 registers `vah264lpenc` /
+> `vah265lpenc` instead of `vah264enc`. Upstream TorrServer's VAAPI candidate
+> hardcodes `vah264enc` and therefore fails its probe on these GPUs, falling
+> back to software `x264enc`. This image builds TorrServer from source with
+> [patches-vaaapi-lpenc.patch](patches-vaaapi-lpenc.patch), which adds a
+> `vah264lpenc` candidate right after the VAAPI one — hardware transcoding
+> works on LP-only GPUs (and full-encode GPUs keep preferring `vah264enc`).
+> Worth contributing upstream so official builds get the same fix.
 
 ## Environment variables
 
@@ -173,6 +184,12 @@ documented in the
 docker build -t torrserver-gst .
 ```
 
+The image is multi-stage: the React web UI is built with Node, then TorrServer
+is compiled **from source** at the pinned tag with the `vah264lpenc` hardware
+patch applied (upstream builds with `CGO_ENABLED=0`, so all architectures
+cross-compile natively). The `docker-entrypoint.sh` is downloaded from the
+same tag.
+
 On non-amd64 hosts (e.g. Apple Silicon) build for amd64 explicitly — the
 Intel VA-API driver only exists for amd64:
 
@@ -181,12 +198,15 @@ docker build --platform linux/amd64 -t torrserver-gst .
 ```
 
 The TorrServer version is pinned via the `TORRSERVER_VERSION` build arg
-(default `MatriX.153`); the binary and entrypoint are downloaded from that
-tag. Override to try another release:
+(default `MatriX.153`). Override to try another release:
 
 ```bash
 docker build --build-arg TORRSERVER_VERSION=MatriX.152 -t torrserver-gst .
 ```
+
+Note: the patch applies against `hardware_gst.go` at that tag; if a future
+release changes that file the patch step will fail loudly — adjust
+`patches-vaaapi-lpenc.patch` accordingly.
 
 ## CI
 

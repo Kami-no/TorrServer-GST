@@ -1,9 +1,52 @@
+# syntax=docker/dockerfile:1
+
+# Pinned TorrServer tag; override with --build-arg TORRSERVER_VERSION=...
+ARG TORRSERVER_VERSION=MatriX.153
+
+### React web frontend assets (mirrors upstream's front stage) ###
+FROM --platform=$BUILDPLATFORM node:20-alpine AS web
+ARG TORRSERVER_VERSION
+# hadolint ignore=DL3018
+RUN apk add --no-cache git \
+    && git clone --depth 1 --branch "${TORRSERVER_VERSION}" \
+      https://github.com/YouROK/TorrServer /src
+WORKDIR /src/web
+ENV NODE_OPTIONS=--openssl-legacy-provider
+RUN --mount=type=cache,target=/usr/local/share/.cache/yarn \
+    yarn install --frozen-lockfile --network-timeout 600000 \
+    && yarn run build
+
+### Patched TorrServer gst binary (upstream builds it with CGO_ENABLED=0,
+### so cross-compilation needs no QEMU) ###
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+ARG TORRSERVER_VERSION
+ARG TARGETARCH=amd64
+# hadolint ignore=DL3018
+RUN apk add --no-cache git patch \
+    && git clone --depth 1 --branch "${TORRSERVER_VERSION}" \
+      https://github.com/YouROK/TorrServer /src
+# Adds a vah264lpenc hardware candidate for LP-only Intel GPUs (N100/N150);
+# upstream's VAAPI candidate hardcodes vah264enc, which GStreamer 1.26 does
+# not register on such GPUs.
+COPY patches-vaaapi-lpenc.patch /tmp/
+WORKDIR /src
+RUN patch -p1 -i /tmp/patches-vaaapi-lpenc.patch
+COPY --from=web /src/web/build /src/web/build
+# hadolint ignore=DL3062
+RUN go run gen_web.go
+WORKDIR /src/server
+RUN --mount=type=cache,target=/go/pkg/mod \
+    CGO_ENABLED=0 GOOS=linux GOARCH="${TARGETARCH}" \
+    go build \
+      -ldflags="-s -w -checklinkname=0 -X server/version.Version=${TORRSERVER_VERSION}" \
+      -tags="nosqlite gst" -trimpath \
+      -o /out/torrserver ./cmd
+
+### Runtime ###
 # trixie, not bookworm: ships a much newer iHD driver (25.x vs 23.1.1),
 # which matters for newer Intel GPUs such as Alder Lake-N (N100/N150).
 FROM debian:trixie-slim
 
-# Pinned TorrServer release tag; override with --build-arg TORRSERVER_VERSION=...
-ARG TORRSERVER_VERSION=MatriX.153
 ENV TS_CONF_PATH=/opt/ts/config
 ENV TS_TORR_DIR=/opt/ts/torrents
 ENV TS_LOG_PATH=/opt/ts/log/torrserver.log
@@ -41,19 +84,20 @@ RUN set -eux \
     && apt-get install -y --no-install-recommends $PACKAGES \
     && rm -rf /var/lib/apt/lists/*
 
-# Binary and entrypoint from the same pinned tag. The entrypoint translates
-# TS_* env vars into TorrServer CLI args and execs it, keeping torrserver
-# as PID 1; TorrServer itself does not read these vars.
+# TORRSERVER_VERSION must be redeclared to be visible in this stage
+ARG TORRSERVER_VERSION
+
+# Entrypoint from the same pinned tag; it translates TS_* env vars into
+# TorrServer CLI args and execs it, keeping torrserver as PID 1. TorrServer
+# itself does not read these vars.
 RUN set -eux \
-    && ARCH="$(dpkg --print-architecture)" \
-    && curl -fsSL "https://github.com/YouROK/TorrServer/releases/download/${TORRSERVER_VERSION}/TorrServer-gst-linux-${ARCH}" \
-    -o /usr/local/bin/torrserver \
-    && chmod +x /usr/local/bin/torrserver \
     && curl -fsSL "https://raw.githubusercontent.com/YouROK/TorrServer/${TORRSERVER_VERSION}/docker-entrypoint.sh" \
-    -o /docker-entrypoint.sh \
+      -o /docker-entrypoint.sh \
     && chmod +x /docker-entrypoint.sh
 
-RUN mkdir -p /opt/ts/config /opt/ts/torrents /opt/ts/log
+COPY --from=builder /out/torrserver /usr/local/bin/torrserver
+RUN chmod +x /usr/local/bin/torrserver \
+    && mkdir -p /opt/ts/config /opt/ts/torrents /opt/ts/log
 
 # EXPOSE does not expand variables; keep in sync with TS_PORT
 EXPOSE 8090
