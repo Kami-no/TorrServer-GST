@@ -17,6 +17,10 @@ ghcr.io/kami-no/torrserver-gst:dev      # any other branch
 
 Platforms: `linux/amd64`, `linux/arm64`.
 
+Note: Intel VA-API hardware acceleration is only available on the `amd64`
+image — Debian ships the iHD driver (`intel-media-va-driver`) for x86 only.
+The `arm64` image builds and runs fine but transcodes in software.
+
 ## Quick start
 
 ```bash

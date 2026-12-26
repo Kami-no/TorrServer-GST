@@ -1,6 +1,5 @@
 FROM debian:bookworm-slim
 
-ARG TARGETARCH=amd64
 # Pinned TorrServer release tag; override with --build-arg TORRSERVER_VERSION=...
 ARG TORRSERVER_VERSION=MatriX.153
 ENV TS_CONF_PATH=/opt/ts/config
@@ -11,12 +10,16 @@ ENV LIBVA_DRIVER_NAME=iHD
 ENV GODEBUG=madvdontneed=1
 
 # hadolint ignore=DL3008
+# Architecture is taken from dpkg (the actual base image) instead of the
+# TARGETARCH build arg, which is only injected by multi-platform builders.
+# intel-media-va-driver (iHD) is amd64-only in Debian; other architectures
+# build without it and transcode in software (LIBVA_DRIVER_NAME is inert
+# when the driver library is absent).
 RUN set -eux \
+    && ARCH="$(dpkg --print-architecture)" \
     && apt-get update \
-    && apt-get install -y --no-install-recommends \
-      ca-certificates \
+    && PACKAGES="ca-certificates \
       curl \
-      intel-media-va-driver \
       libva2 \
       libva-drm2 \
       vainfo \
@@ -27,13 +30,17 @@ RUN set -eux \
       gstreamer1.0-plugins-ugly \
       gstreamer1.0-libav \
       gstreamer1.0-vaapi \
-      ffmpeg \
+      ffmpeg" \
+    && if [ "$ARCH" = "amd64" ]; then PACKAGES="intel-media-va-driver $PACKAGES"; fi \
+    && apt-get install -y --no-install-recommends $PACKAGES \
     && rm -rf /var/lib/apt/lists/*
 
 # Binary and entrypoint from the same pinned tag. The entrypoint translates
 # TS_* env vars into TorrServer CLI args and execs it, keeping torrserver
 # as PID 1; TorrServer itself does not read these vars.
-RUN curl -fsSL "https://github.com/YouROK/TorrServer/releases/download/${TORRSERVER_VERSION}/TorrServer-gst-linux-${TARGETARCH}" \
+RUN set -eux \
+    && ARCH="$(dpkg --print-architecture)" \
+    && curl -fsSL "https://github.com/YouROK/TorrServer/releases/download/${TORRSERVER_VERSION}/TorrServer-gst-linux-${ARCH}" \
     -o /usr/local/bin/torrserver \
     && chmod +x /usr/local/bin/torrserver \
     && curl -fsSL "https://raw.githubusercontent.com/YouROK/TorrServer/${TORRSERVER_VERSION}/docker-entrypoint.sh" \
