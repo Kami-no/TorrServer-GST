@@ -9,12 +9,14 @@ ENV TS_PORT=8090
 ENV LIBVA_DRIVER_NAME=iHD
 ENV GODEBUG=madvdontneed=1
 
-# hadolint ignore=DL3008
 # Architecture is taken from dpkg (the actual base image) instead of the
 # TARGETARCH build arg, which is only injected by multi-platform builders.
 # intel-media-va-driver (iHD) is amd64-only in Debian; other architectures
 # build without it and transcode in software (LIBVA_DRIVER_NAME is inert
 # when the driver library is absent).
+# DL3008: unpinned apt versions would break reproducibility less than the
+# churn of pinning; SC2086: $PACKAGES is intentionally word-split.
+# hadolint ignore=DL3008,SC2086
 RUN set -eux \
     && ARCH="$(dpkg --print-architecture)" \
     && apt-get update \
