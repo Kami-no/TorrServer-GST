@@ -186,9 +186,16 @@ docker build -t torrserver-gst .
 
 The image is multi-stage: the React web UI is built with Node, then TorrServer
 is compiled **from source** at the pinned tag with the `vah264lpenc` hardware
-patch applied (upstream builds with `CGO_ENABLED=0`, so all architectures
-cross-compile natively). The `docker-entrypoint.sh` is downloaded from the
-same tag.
+patch applied. The `docker-entrypoint.sh` is downloaded from the same tag.
+
+The Go builder is glibc-based (`golang:1.27-trixie`, matching the runtime
+base), and the build fails if the resulting binary is musl-linked. The `gst`
+build tag forces the Go linker into external-linking mode even with
+`CGO_ENABLED=0`, so the binary is dynamically linked against the builder's
+libc (the upstream release binary is glibc-dynamic too) — an alpine/musl
+builder would produce a binary that cannot exec on the glibc Debian runtime,
+and the failure would otherwise only surface at container start
+(`exec: torrserver: not found`).
 
 On non-amd64 hosts (e.g. Apple Silicon) build for amd64 explicitly — the
 Intel VA-API driver only exists for amd64:

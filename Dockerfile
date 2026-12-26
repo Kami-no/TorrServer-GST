@@ -18,11 +18,25 @@ RUN --mount=type=cache,target=/usr/local/share/.cache/yarn \
 
 ### Patched TorrServer gst binary (upstream builds it with CGO_ENABLED=0,
 ### so cross-compilation needs no QEMU) ###
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
+# glibc-based builder (trixie, not alpine): the `gst` build tag forces the
+# Go linker into external-linking mode even with CGO_ENABLED=0, so the binary
+# is dynamically linked against the builder's libc — not static. An alpine
+# builder would therefore produce a musl-linked binary that cannot exec on
+# the glibc Debian runtime ("exec: torrserver: not found"); the upstream
+# release binary is likewise glibc-dynamic. Trixie matches the runtime base
+# (debian:trixie-slim), so the binary links the same glibc generation.
+FROM --platform=$BUILDPLATFORM golang:1.27-trixie AS builder
 ARG TORRSERVER_VERSION
-ARG TARGETARCH=amd64
-# hadolint ignore=DL3018
-RUN apk add --no-cache git patch \
+# No default on TARGETARCH: buildx injects the real per-platform value, and a
+# declared default would override that injection (arm64 images would then get
+# an amd64 binary). Where no injection happens (plain docker driver), an empty
+# GOARCH makes go build default to the host architecture, which matches the
+# image platform.
+ARG TARGETARCH
+# hadolint ignore=DL3008
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends patch \
+    && rm -rf /var/lib/apt/lists/* \
     && git clone --depth 1 --branch "${TORRSERVER_VERSION}" \
       https://github.com/YouROK/TorrServer /src
 # Adds a vah264lpenc hardware candidate for LP-only Intel GPUs (N100/N150);
@@ -40,7 +54,16 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build \
       -ldflags="-s -w -checklinkname=0 -X server/version.Version=${TORRSERVER_VERSION}" \
       -tags="nosqlite gst" -trimpath \
-      -o /out/torrserver ./cmd
+      -o /out/torrserver ./cmd \
+    # Guard: a musl-linked binary cannot exec on the glibc runtime and the
+    # failure would only surface at container start. Only reachable if the
+    # builder base is ever changed back to alpine/musl.
+    && readelf -l /out/torrserver > /tmp/elf.log \
+    && if grep -q 'interpreter: /lib/ld-musl' /tmp/elf.log; then \
+         echo "ERROR: torrserver is musl-linked; the glibc runtime cannot exec it" >&2; \
+         grep 'interpreter' /tmp/elf.log >&2; \
+         exit 1; \
+       fi
 
 ### Runtime ###
 # trixie, not bookworm: ships a much newer iHD driver (25.x vs 23.1.1),
