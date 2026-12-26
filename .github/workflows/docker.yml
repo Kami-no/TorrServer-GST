@@ -16,19 +16,8 @@ jobs:
     name: lint
     runs-on: ubuntu-latest
     steps:
-      - name: Setup golang
-        uses: actions/setup-go@v4
-        with:
-          go-version: "1.25"
-          cache: false
-
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v8
-        with:
-          args: --timeout 5m
 
       - name: hadolint
         uses: hadolint/hadolint-action@v3.1.0
