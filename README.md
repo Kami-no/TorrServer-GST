@@ -3,7 +3,7 @@
 Docker image for [TorrServer](https://github.com/YouROK/TorrServer) (gst build) with
 GStreamer and VA-API hardware-accelerated transcoding for Intel iGPU.
 
-Built for Intel Alder Lake-N (N100/N150) using the `iHD` driver (`intel-media-driver`),
+Built for Intel Alder Lake-N (N100/N150) using the `iHD` driver (`intel-media-va-driver`),
 but works with any Intel GPU supported by the iHD driver (Broadwell and newer).
 
 ## Image
@@ -71,7 +71,7 @@ If the `RENDER_GID` default doesn't match your host, find it with
 Inside the running container:
 
 ```bash
-docker exec torrserver vainfo --display drm --driver iHD
+docker exec torrserver vainfo --display drm
 ```
 
 You should see the Intel driver listed with profiles such as
@@ -89,6 +89,54 @@ Typical iGPU capabilities on Alder Lake-N (N100/N150) with the iHD driver:
 | VC-1 | 8-bit | — |
 | MPEG-2 | 8-bit | — |
 | AV1 | 8/10-bit decode | — |
+
+### Verifying it is actually used during a transcode
+
+`vainfo` only proves the driver is reachable. To confirm a transcode really
+runs on the GPU:
+
+1. **Smoke-test the hardware encoder** (should finish without errors and
+   produce the file):
+
+   ```bash
+   docker exec torrserver gst-launch-1.0 -e \
+     videotestsrc num-buffers=300 \
+     ! video/x-raw,format=NV12,width=1280,height=720 \
+     ! vah264enc \
+     ! h264parse ! matroskamux ! filesink location=/tmp/hwTest.mkv
+   ```
+
+2. **Watch GPU engine utilization while transcoding** (on the NAS host,
+   requires `intel-gpu-tools`):
+
+   ```bash
+   intel_gpu_top
+   ```
+
+   The **Video/Video+** (VCS/VEBOX) engine should show significant
+   `%Business` during a transcode while CPU stays low. Without extra
+   packages, newer kernels expose per-engine counters via sysfs:
+
+   ```bash
+   cat /sys/class/drm/card0/engine/*/busy_percent
+   ```
+
+3. **Check the pipeline in TorrServer's log:**
+
+   ```bash
+   docker exec torrserver tail -f /opt/ts/log/torrserver.log
+   ```
+
+   A hardware transcode logs a pipeline containing `vah264enc` (and
+   `vaapidecodebin`/`vaapivideodec` for decode). Seeing `x264enc`,
+   `openh264enc`, or plain `decodebin` means it fell back to software.
+
+Rule of thumb: hardware acceleration = GPU video engine busy + CPU near idle
++ `vah264enc` in the log. Software = the opposite.
+
+> If `LIBVA_DRIVER_NAME=iHD` is set but the driver library is missing (e.g.
+> the arm64 image), GStreamer silently falls back to software — that is why
+> step 1 (`vainfo`) matters first.
 
 ## Transcoding in TorrServer
 

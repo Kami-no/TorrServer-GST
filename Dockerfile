@@ -1,4 +1,6 @@
-FROM debian:bookworm-slim
+# trixie, not bookworm: ships a much newer iHD driver (25.x vs 23.1.1),
+# which matters for newer Intel GPUs such as Alder Lake-N (N100/N150).
+FROM debian:trixie-slim
 
 # Pinned TorrServer release tag; override with --build-arg TORRSERVER_VERSION=...
 ARG TORRSERVER_VERSION=MatriX.153
